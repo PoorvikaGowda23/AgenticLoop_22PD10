@@ -3,13 +3,22 @@
 import re
 from agent.state import LoopState
 from tools.handlers import SEED_JARGON_DICT
+from memory.memory_store import get_memory_store
 
 
-def perceive(state: LoopState) -> LoopState:
+def perceive(state: LoopState, session_id: str = "") -> LoopState:
     """Perceives the current draft, identifies technical jargon terms, and updates state.
 
     Scans `state.current_draft` on EVERY iteration (not only iteration 0) so that
     new complex terms introduced inside definitions are also caught and queued.
+
+    Memory Integration (Milestone 2):
+      - Calls memory.recall_all(session_id) at the start of every iteration.
+      - Stores the full recalled glossary in state.memory_context so reason() can
+        reference already-known definitions without making redundant LLM calls.
+      - Terms found in memory are still added to remaining_terms (reflect() needs
+        them to inline definitions into the draft) but are flagged in
+        state.memory_context["_known_terms"] so reason() knows a stored answer exists.
 
     On iteration 0:
       - Sets state.current_draft = state.task before scanning.
@@ -21,23 +30,30 @@ def perceive(state: LoopState) -> LoopState:
 
     Args:
         state: The current LoopState object.
+        session_id: Logical session identifier used to recall the persistent glossary
+                    from SQLite memory. If empty, memory recall is skipped.
 
     Returns:
         Updated LoopState object.
     """
-    # TODO: Milestone 2 - Wire in memory recall here (e.g., memory_store.recall(state.session_id))
-    if not state.memory_context:
-        state.memory_context = {}
+    # ── Milestone 2: Recall full session glossary from SQLite ──────────────
+    if session_id:
+        memory = get_memory_store()
+        recalled = memory.recall_all(session_id)  # {term: {definition, analogy, iteration_first_seen}}
+        # Merge glossary into memory_context, preserving any private "_" keys already set
+        private_keys = {k: v for k, v in state.memory_context.items() if k.startswith("_")}
+        state.memory_context = {**recalled, **private_keys}
+        # "_known_terms" is the flag list read by reason() to skip redundant LLM lookups
+        state.memory_context["_known_terms"] = list(recalled.keys())
+    else:
+        if not state.memory_context:
+            state.memory_context = {}
+        state.memory_context.setdefault("_known_terms", [])
 
     if state.iteration == 0:
         state.current_draft = state.task
 
     draft_text = state.current_draft
-
-    # Build set of terms already annotated in the draft as "term (...)"
-    already_annotated = set(
-        m.lower() for m in re.findall(r'(\b[\w ]+\b)\s*\(', draft_text)
-    )
 
     # Build set of terms already queued to avoid duplicates
     already_queued = {t.lower() for t in state.remaining_terms}
@@ -69,15 +85,21 @@ def perceive(state: LoopState) -> LoopState:
         if not is_annotated and phrase_clean not in already_queued:
             new_terms.append(phrase_clean)
 
-
     # Merge newly discovered terms into remaining_terms
     if new_terms:
         state.remaining_terms = state.remaining_terms + new_terms
+
+    # Classify remaining_terms into memory-known vs. fresh for the perceive log
+    known_terms = set(state.memory_context.get("_known_terms", []))
+    memory_hits = [t for t in state.remaining_terms if t.lower() in known_terms]
+    fresh_terms  = [t for t in state.remaining_terms if t.lower() not in known_terms]
 
     state.log_step("perceive", {
         "iteration": state.iteration,
         "new_terms_found": new_terms,
         "remaining_terms": state.remaining_terms,
+        "memory_hits": memory_hits,    # terms with stored definitions — reason() can use these directly
+        "fresh_terms": fresh_terms,    # terms needing a new LLM lookup
         "current_draft": state.current_draft
     })
 

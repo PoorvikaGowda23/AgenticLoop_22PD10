@@ -178,6 +178,79 @@ class MemoryStore:
         )
         self._conn.commit()
 
+    def search(self, session_id: str, query: str) -> list[dict]:
+        """Recall relevant stored entries whose term, definition, or analogy
+        contains the query string (case-insensitive substring match).
+
+        This is the "recall relevant context given a query" operation.
+        Results are ranked so that matches in the term name appear before
+        matches found only in the definition/analogy body.
+
+        Args:
+            session_id: Logical session identifier to search within.
+            query: Free-text keyword or phrase to search for.
+                   Examples: "network", "delay", "storage", "API"
+
+        Returns:
+            A list of matching entry dicts, ordered by relevance (term-name
+            matches first, then body matches), each with keys:
+                {
+                    "term": str,
+                    "definition": str,
+                    "analogy": str,
+                    "iteration_first_seen": int,
+                    "match_in": "term" | "definition" | "analogy"
+                }
+            Returns an empty list [] if no matches are found.
+        """
+        if not query or not query.strip():
+            return []
+
+        q = query.strip().lower()
+
+        cursor = self._conn.execute(
+            """
+            SELECT term, definition, analogy, iteration_first_seen
+            FROM   term_memory
+            WHERE  session_id = ?
+            ORDER  BY iteration_first_seen ASC
+            """,
+            (session_id,),
+        )
+        rows = cursor.fetchall()
+
+        # Score each row: term-name match = rank 0 (highest), body match = rank 1
+        results: list[dict] = []
+        for row in rows:
+            term       = row["term"]
+            definition = row["definition"]
+            analogy    = row["analogy"]
+            iteration  = row["iteration_first_seen"]
+
+            matched_in = None
+            rank       = 99
+
+            if q in term.lower():
+                matched_in, rank = "term", 0
+            elif q in definition.lower():
+                matched_in, rank = "definition", 1
+            elif q in analogy.lower():
+                matched_in, rank = "analogy", 2
+
+            if matched_in:
+                results.append({
+                    "term":                 term,
+                    "definition":           definition,
+                    "analogy":              analogy,
+                    "iteration_first_seen": iteration,
+                    "match_in":             matched_in,
+                    "_rank":                rank,       # internal sort key
+                })
+
+        # Sort by rank (term matches first), then alphabetically within rank
+        results.sort(key=lambda r: (r.pop("_rank"), r["term"]))
+        return results
+
     def close(self) -> None:
         """Close the underlying SQLite connection explicitly.
 

@@ -34,7 +34,47 @@ def reflect(result: dict, state: LoopState, session_id: str = "") -> LoopState:
         })
         return state
 
-    # 2. Process tool output on success (error is None)
+    # 2a. MEMORY REUSE — action=null and memory terms still pending
+    # When reason() follows RULE 1 (memory-first) it sets action=null and skips
+    # tool calls for known terms. Reflect handles this by pulling definitions
+    # straight from state.memory_context and inlining them into the draft.
+    skipped = result.get("skipped", False)
+    action_was_null = (not result.get("tool")) and (not result.get("error"))
+    known_terms_set = set(state.memory_context.get("_known_terms", []))
+    memory_pending  = [t for t in state.remaining_terms if t.lower() in known_terms_set]
+
+    if (skipped or action_was_null) and memory_pending:
+        inlined_from_memory: list[str] = []
+        for term in memory_pending:
+            entry = state.memory_context.get(term.lower())
+            if not isinstance(entry, dict):
+                continue
+            definition = entry.get("definition", "").strip()
+            if not definition:
+                continue
+
+            # Inline into draft exactly like a tool result would
+            pattern = re.compile(rf'\b{re.escape(term)}\b', re.IGNORECASE)
+            if pattern.search(state.current_draft) and definition.lower() not in state.current_draft.lower():
+                state.current_draft = pattern.sub(f"{term} ({definition})", state.current_draft, count=1)
+            elif definition.lower() not in state.current_draft.lower():
+                state.current_draft = f"{state.current_draft}\n\nNote on {term}: {definition}"
+
+            # Remove from remaining_terms
+            state.remaining_terms = [
+                t for t in state.remaining_terms if t.lower() != term.lower()
+            ]
+            inlined_from_memory.append(term)
+
+        if inlined_from_memory:
+            state.log_step("reflect", {
+                "memory_reuse": True,
+                "inlined_from_memory": inlined_from_memory,
+                "remaining_terms": state.remaining_terms,
+                "current_draft": state.current_draft[:200],
+            })
+
+    # 2b. Process live tool output on success (error is None)
     tool_name = result.get("tool")
     tool_error = result.get("error")
 

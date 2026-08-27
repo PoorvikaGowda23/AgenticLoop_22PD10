@@ -1,0 +1,34 @@
+{
+  "model": {
+    "name": "llama-3.3-70b-versatile",
+    "temperature": 0.2,
+    "candidate_models": [
+      "llama-3.3-70b-versatile",
+      "qwen/qwen3.6-27b",
+      "openai/gpt-oss-120b",
+      "llama3-70b-8192"
+    ]
+  },
+  "retry": {
+    "max_retries": 4,
+    "initial_delay_sec": 1.0,
+    "max_delay_sec": 16.0,
+    "backoff_factor": 2.0,
+    "jitter_pct": 0.25
+  },
+  "guardrails": {
+    "max_iterations": 10,
+    "max_token_budget": 15000,
+    "max_repeated_actions": 3
+  },
+  "memory": {
+    "db_path": "memory.db",
+    "use_wal_mode": true,
+    "fallback_to_in_memory_on_error": true
+  },
+  "logging": {
+    "log_level": "INFO",
+    "log_dir": "logs",
+    "console_output": true
+  }
+}

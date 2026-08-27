@@ -65,16 +65,51 @@ def reason(state: LoopState, model: str = "llama-3.3-70b-versatile") -> Dict[str
     for tool_name in TOOL_SCHEMAS.keys():
         schemas_summary[tool_name] = get_tool_schema(tool_name)
 
+    # ── Build "Already known" block ────────────────────────────────────────
+    # Each memory-known term is rendered as one explicit line so the LLM can
+    # match RULE 1 in the system prompt without any JSON parsing.
+    # Format:  Already known: <term>: <definition>  [analogy: <analogy>]
+    known_terms_list = state.memory_context.get("_known_terms", [])
+    already_known_lines: list[str] = []
+    for t in known_terms_list:
+        entry = state.memory_context.get(t)
+        if not isinstance(entry, dict):
+            continue
+        defn   = entry.get("definition", "").strip()
+        analogy = entry.get("analogy", "").strip()
+        if not defn:
+            continue                          # skip entries with no definition yet
+        line = f"  Already known: {t}: {defn}"
+        if analogy:
+            line += f"  [analogy: {analogy}]"
+        already_known_lines.append(line)
+
+    already_known_block = (
+        "\n".join(already_known_lines)
+        if already_known_lines
+        else "  (none — all terms are fresh)"
+    )
+
+    # ── Separate remaining_terms into known vs fresh for the LLM ───────────
+    known_set   = set(known_terms_list)
+    fresh_terms = [t for t in state.remaining_terms if t.lower() not in known_set]
+    memory_terms = [t for t in state.remaining_terms if t.lower() in known_set]
+
     user_content = (
         f"--- CURRENT STATE ---\n"
         f"Task Passage: \"{state.task}\"\n"
         f"Current Draft: \"{state.current_draft}\"\n"
-        f"Remaining Jargon Terms: {state.remaining_terms}\n"
+        f"Remaining Jargon Terms (all): {state.remaining_terms}\n"
+        f"  → Fresh terms (need jargon_lookup): {fresh_terms}\n"
+        f"  → Memory terms (reuse stored value, NO tool call): {memory_terms}\n"
+        f"\n--- ALREADY KNOWN (from memory — reuse these directly, do NOT call jargon_lookup) ---\n"
+        f"{already_known_block}\n"
+        f"\n--- METRICS ---\n"
         f"Target Readability: <= {state.target_readability}\n"
         f"Current Readability: {state.current_readability}\n"
         f"Reflection Summary: \"{state.reflection_summary}\"\n"
         f"Tool Schemas: {json.dumps(schemas_summary)}\n\n"
-        "Instructions: Reason in ReAct format. Output ONLY valid JSON matching AgentDecision schema."
+        "Instructions: Reason in ReAct format. Output ONLY valid JSON matching the output schema."
     )
 
     selected_model = os.getenv("GROQ_MODEL", model)
