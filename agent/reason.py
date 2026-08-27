@@ -39,12 +39,12 @@ def _load_system_prompt() -> str:
     return "You are a ReAct reasoning agent simplifying technical jargon."
 
 
-def reason(state: LoopState, model: str = "llama-3.3-70b-versatile") -> Dict[str, Any]:
+def reason(state: LoopState, model: str = "qwen/qwen3.6-27b") -> Dict[str, Any]:
     """Consults the Groq LLM to make a ReAct decision on what action to take next.
 
     Args:
         state: The current LoopState object.
-        model: Model name for reasoning (default: llama-3.3-70b-versatile).
+        model: Model name for reasoning (default: qwen/qwen3.6-27b).
 
     Returns:
         Validated decision dictionary (decision.model_dump()).
@@ -113,7 +113,7 @@ def reason(state: LoopState, model: str = "llama-3.3-70b-versatile") -> Dict[str
     )
 
     selected_model = os.getenv("GROQ_MODEL", model)
-    candidate_models = [selected_model, "qwen/qwen3.6-27b", "openai/gpt-oss-120b", "llama3-70b-8192"]
+    candidate_models = [selected_model, "qwen/qwen3.6-27b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"]
     
     response = None
     last_err = None

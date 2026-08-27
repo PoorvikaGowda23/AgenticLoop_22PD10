@@ -44,6 +44,7 @@ class LoopState(BaseModel):
         entry = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "step": step_name,
+            "iteration": self.iteration,
             **data
         }
         self.history.append(entry)

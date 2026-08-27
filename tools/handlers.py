@@ -77,7 +77,7 @@ def jargon_lookup(term: Optional[str] = None, terms: Optional[list[str]] = None)
                 f"Define the technical terms {missing_terms} in clear, plain English for a non-technical reader.\n"
                 "Return a JSON object mapping each term to its definition: {\"term\": \"definition\"}"
             )
-            for m in ["llama-3.1-8b-instant", "qwen/qwen3.6-27b", "openai/gpt-oss-120b"]:
+            for m in ["qwen/qwen3.6-27b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"]:
                 try:
                     response = client.chat.completions.create(
                         model=m,
@@ -96,7 +96,6 @@ def jargon_lookup(term: Optional[str] = None, terms: Optional[list[str]] = None)
                         if not content:
                             continue
                         
-                        # Try parsing JSON response
                         try:
                             import json
                             parsed = json.loads(content)
@@ -104,7 +103,6 @@ def jargon_lookup(term: Optional[str] = None, terms: Optional[list[str]] = None)
                                 for k, v in parsed.items():
                                     results[k] = v
                         except Exception:
-                            # Fallback line parser if model didn't output raw JSON
                             for line in content.splitlines():
                                 if ":" in line:
                                     k, v = line.split(":", 1)
@@ -129,7 +127,6 @@ def jargon_lookup(term: Optional[str] = None, terms: Optional[list[str]] = None)
     return results.get(target_terms[0], f"{target_terms[0]}: a technical concept.")
 
 
-
 def generate_analogy(term: str, context: str) -> str:
     """Generate a relatable everyday analogy for a technical concept.
 
@@ -149,7 +146,7 @@ def generate_analogy(term: str, context: str) -> str:
         "Return ONLY the plain analogy."
     )
 
-    for m in ["llama-3.1-8b-instant", "qwen/qwen3.6-27b", "openai/gpt-oss-120b"]:
+    for m in ["qwen/qwen3.6-27b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"]:
         try:
             response = client.chat.completions.create(
                 model=m,

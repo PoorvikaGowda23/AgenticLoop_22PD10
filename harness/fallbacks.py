@@ -74,10 +74,8 @@ def fallback_iteration_cap(state: LoopState, max_iterations: int) -> LoopState:
         Updated LoopState object.
     """
     state.done = True
-    state.final_answer = (
-        f"[FALLBACK: Iteration cap of {max_iterations} reached] "
-        f"Simplified draft so far: {state.current_draft}"
-    )
+    best_draft = state.current_draft if state.current_draft else state.task
+    state.final_answer = f"[FALLBACK: Iteration cap of {max_iterations} reached] {best_draft}"
     state.log_step("reflect", {
         "done": True,
         "reason": "iteration_cap_fallback",

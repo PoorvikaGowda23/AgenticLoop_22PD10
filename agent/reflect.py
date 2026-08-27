@@ -95,12 +95,19 @@ def reflect(result: dict, state: LoopState, session_id: str = "") -> LoopState:
 
         for term, explanation in definitions.items():
             if term and explanation:
-                # Inline explanation into current draft next to the term if present
-                pattern = re.compile(rf'\b{re.escape(term)}\b', re.IGNORECASE)
-                if pattern.search(state.current_draft) and explanation.lower() not in state.current_draft.lower():
-                    state.current_draft = pattern.sub(f"{term} ({explanation})", state.current_draft, count=1)
-                elif explanation.lower() not in state.current_draft.lower():
-                    state.current_draft = f"{state.current_draft}\n\nNote on {term}: {explanation}"
+                # Guard: if term already has a parenthetical explanation in the draft, skip inline.
+                # This prevents double-brackets like: term (definition) (analogy)
+                already_inlined = bool(re.search(
+                    rf'\b{re.escape(term)}\b\s*\(', state.current_draft, re.IGNORECASE
+                ))
+
+                if not already_inlined:
+                    # Inline explanation into current draft next to the term if present
+                    pattern = re.compile(rf'\b{re.escape(term)}\b', re.IGNORECASE)
+                    if pattern.search(state.current_draft) and explanation.lower() not in state.current_draft.lower():
+                        state.current_draft = pattern.sub(f"{term} ({explanation})", state.current_draft, count=1)
+                    elif explanation.lower() not in state.current_draft.lower():
+                        state.current_draft = f"{state.current_draft}\n\nNote on {term}: {explanation}"
 
                 # Remove term from remaining_terms (case-insensitive)
                 state.remaining_terms = [
@@ -144,14 +151,16 @@ def reflect(result: dict, state: LoopState, session_id: str = "") -> LoopState:
 
 
     # 3. Completion check
-    # State is done if readability is achieved (<= target), OR if remaining_terms is empty and score is set.
+    # State is done if:
+    #   (a) readability score achieved (<= target), OR
+    #   (b) remaining_terms is empty — all jargon has been simplified (regardless of readability score)
     is_readability_ok = (
         state.current_readability is not None
         and state.current_readability <= state.target_readability
     )
     is_terms_empty = len(state.remaining_terms) == 0
 
-    if is_readability_ok or (is_terms_empty and state.current_readability is not None):
+    if is_readability_ok or is_terms_empty:
         state.done = True
         state.final_answer = state.current_draft
     else:

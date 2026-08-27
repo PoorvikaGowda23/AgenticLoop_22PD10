@@ -92,6 +92,9 @@ class HarnessEngine:
                 )
                 state.memory_context = fallback_memory_failure(self.session_id, mem_err)
 
+            if state.done:
+                break
+
             # ── Step 2: REASON (with retry & unparseable fallback) ─────────
             t0 = time.time()
             decision: Dict[str, Any] = {}

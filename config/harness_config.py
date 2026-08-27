@@ -9,13 +9,13 @@ from typing import List, Optional
 
 @dataclass
 class ModelConfig:
-    name: str = "llama-3.3-70b-versatile"
+    name: str = "qwen/qwen3.6-27b"
     temperature: float = 0.2
     candidate_models: List[str] = field(default_factory=lambda: [
-        "llama-3.3-70b-versatile",
         "qwen/qwen3.6-27b",
         "openai/gpt-oss-120b",
-        "llama3-70b-8192"
+        "qwen/qwen3.8-27b",
+        "openai/gpt-oss-20b"
     ])
 
 

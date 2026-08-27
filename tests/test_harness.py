@@ -20,7 +20,7 @@ from agent.state import LoopState
 def test_config_loader_default():
     cfg = load_config()
     assert isinstance(cfg, HarnessConfig)
-    assert cfg.model.name == "llama-3.3-70b-versatile"
+    assert cfg.model.name == "qwen/qwen3.6-27b"
     assert cfg.retry.max_retries == 4
     assert cfg.guardrails.max_token_budget == 15000
 
