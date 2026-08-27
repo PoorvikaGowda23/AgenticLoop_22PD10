@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from pprint import pprint
 # pyrefly: ignore [missing-import]
@@ -39,7 +40,8 @@ def run_loop(
     task: str,
     target_readability: float = 8.0,
     max_iterations: int | None = None,
-    model: str = "llama-3.3-70b-versatile"
+    model: str = "llama-3.3-70b-versatile",
+    session_id: str = "",
 ) -> LoopState:
     """Runs the 4-step agentic loop until completion or a dynamic iteration cap.
 
@@ -61,10 +63,16 @@ def run_loop(
         max_iterations: Hard cap on iterations. If None, computed dynamically from
                         the number of detected jargon terms.
         model: Reasoning model name (default llama-3.3-70b-versatile).
+        session_id: Logical session identifier for SQLite memory persistence.
+                    If empty, a UTC timestamp string is auto-generated.
 
     Returns:
         Final updated LoopState object.
     """
+    # Derive a session_id from a UTC timestamp if caller did not supply one
+    if not session_id:
+        session_id = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+
     state = LoopState(
         task=task,
         target_readability=target_readability,
@@ -95,8 +103,8 @@ def run_loop(
         else:
             result = act(decision, state)
 
-        # Step 4: REFLECT
-        state = reflect(result, state)
+        # Step 4: REFLECT — pass session_id so each resolved term is saved to SQLite
+        state = reflect(result, state, session_id=session_id)
 
         # Increment iteration count after each full pass
         state.iteration += 1
@@ -175,3 +183,15 @@ if __name__ == "__main__":
         print(f"Done Status      : {final_state.done}")
         print(f"Readability      : {final_state.current_readability} (Target <= {final_state.target_readability})")
         print("==================================================================")
+
+        # ── 4. Print memory glossary summary ───────────────────────────────
+        from memory.memory_store import get_memory_store
+        session_id_used = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        memory = get_memory_store()
+        glossary = memory.recall_all(session_id_used)
+        if glossary:
+            print("\n--- MEMORY GLOSSARY (persisted this session) ---")
+            for t, data in glossary.items():
+                print(f"  [{data['iteration_first_seen']}] {t}: {data['definition'][:80]}...")
+        else:
+            print("\n[memory] Terms are stored under the auto-generated session_id (see JSON trace).")

@@ -2,14 +2,21 @@
 
 import re
 from agent.state import LoopState
+from memory.memory_store import get_memory_store
 
 
-def reflect(result: dict, state: LoopState) -> LoopState:
+def reflect(result: dict, state: LoopState, session_id: str = "") -> LoopState:
     """Evaluates the result of the last action, updates state, and performs completion check.
+
+    After a term is successfully simplified via jargon_lookup or generate_analogy,
+    the resolved definition/analogy is persisted to the SQLite MemoryStore so that
+    future sessions can skip redundant LLM calls for already-known terms.
 
     Args:
         result: Execution result dictionary produced by act().
         state: The current LoopState object.
+        session_id: Logical session identifier used as the MemoryStore key.
+                    If empty, memory persistence is skipped (backward-compatible).
 
     Returns:
         Updated LoopState object.
@@ -60,6 +67,31 @@ def reflect(result: dict, state: LoopState) -> LoopState:
                     t for t in state.remaining_terms if t.lower() != term.lower()
                 ]
 
+                # Persist to SQLite memory if session_id is provided.
+                # jargon_lookup provides a definition; generate_analogy provides an analogy.
+                # Save whichever is available — don't block on having both.
+                if session_id:
+                    memory = get_memory_store()
+                    is_analogy_tool = (tool_name == "generate_analogy")
+                    definition_to_save = "" if is_analogy_tool else explanation
+                    analogy_to_save   = explanation if is_analogy_tool else ""
+
+                    # If a prior entry exists, merge rather than overwrite the other field
+                    existing = memory.recall(session_id, term)
+                    if existing:
+                        if not definition_to_save:
+                            definition_to_save = existing.get("definition", "")
+                        if not analogy_to_save:
+                            analogy_to_save = existing.get("analogy", "")
+
+                    memory.save(
+                        session_id=session_id,
+                        term=term,
+                        definition=definition_to_save,
+                        analogy=analogy_to_save,
+                        iteration=state.iteration,
+                    )
+
 
     elif tool_name == "readability_score" and tool_error is None:
         raw_score = result.get("output")
@@ -95,7 +127,8 @@ def reflect(result: dict, state: LoopState) -> LoopState:
         "done": state.done,
         "remaining_terms": state.remaining_terms,
         "current_readability": state.current_readability,
-        "reflection_summary": state.reflection_summary
+        "reflection_summary": state.reflection_summary,
+        "memory_session_id": session_id or "(not persisted)"
     })
 
     return state
