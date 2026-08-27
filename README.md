@@ -159,16 +159,8 @@ Open your browser and navigate to `http://localhost:8000` to access the interact
 
 ---
 
-## 🎤 Evaluator Quick Reference & FAQ
-
-* **1-Minute Elevator Pitch:** *"Our project is an Autonomous Agentic Loop using the ReAct (Perceive-Reason-Act-Reflect) framework. It features a persistent SQLite memory fast-path that cuts repeated term latency from ~3.2s to under 80ms, protected by an engineering harness with exponential backoff retries and presented via interactive hover tooltips."*
-* **Why ReAct over a single prompt?** A single prompt hallucinates or misses terms in dense text. ReAct breaks execution into stateful Perception, Tool Calling, and Reflection iterations.
-* **How does memory change behavior?** When terms match SQLite memory, `perceive.py` triggers an instant Fast-Path exit, skipping all LLM reasoning steps and returning results in <80ms.
-
----
-
 ## 📋 Milestone Deliverables Audit
 
-* ✅ **Milestone 1**: Core ReAct loop implementation, tool registry & handlers, system prompts, patterns research report ([`docs/patterns_research.md`](file:///c:/Users/user/Desktop/AgenticLoop_22PD10/docs/patterns_research.md)), working demo.
-* ✅ **Milestone 2**: Persistent SQLite memory module ([`memory/memory_store.py`](file:///c:/Users/user/Desktop/AgenticLoop_22PD10/memory/memory_store.py)), fast-path read/write integration, design document ([`docs/memory_design.md`](file:///c:/Users/user/Desktop/AgenticLoop_22PD10/docs/memory_design.md)).
-* ✅ **Milestone 3**: Production engineering harness ([`harness/`](file:///c:/Users/user/Desktop/AgenticLoop_22PD10/harness/)), retry policy, guardrails, fallbacks, structured logger, central config (`config/default_config.json`), and safety document ([`docs/harness_engineering.md`](file:///c:/Users/user/Desktop/AgenticLoop_22PD10/docs/harness_engineering.md)).
+* ✅ **Milestone 1**: Core ReAct loop implementation, tool registry & handlers, system prompts, patterns research report.
+* ✅ **Milestone 2**: Persistent SQLite memory module , fast-path read/write integration, design document.
+* ✅ **Milestone 3**: Production engineering harness, retry policy, guardrails, fallbacks, structured logger, central config.
