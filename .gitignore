@@ -1,0 +1,27 @@
+﻿# Environment variables & secrets
+.env
+*.env
+
+# Python virtual environment
+venv/
+.venv/
+env/
+ENV/
+
+# Byte-compiled / cache files
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+
+# Generated run outputs
+outputs/
+*.log
+
+# IDE & system files
+.vscode/
+.idea/
+.gemini/
+.DS_Store
+Thumbs.db
