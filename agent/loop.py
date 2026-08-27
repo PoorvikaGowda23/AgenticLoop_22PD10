@@ -5,6 +5,7 @@ import os
 import sys
 from pathlib import Path
 from pprint import pprint
+# pyrefly: ignore [missing-import]
 from dotenv import load_dotenv
 
 # Ensure root workspace directory is in sys.path when script is executed directly
@@ -22,9 +23,15 @@ load_dotenv()
 
 
 # Primary demo passage (contains 'request coalescing' outside the seed dict to trigger LLM fallback in jargon_lookup)
+# DEMO_PASSAGE = (
+#     "The API has high latency because synchronous calls block the event loop, "
+#     "reducing throughput. This can cause request coalescing issues under load."
+# )
+
 DEMO_PASSAGE = (
-    "The API has high latency because synchronous calls block the event loop, "
-    "reducing throughput. This can cause request coalescing issues under load."
+    "The microservices architecture suffers from severe memory contention and thread starvation"
+    "because synchronous database calls bypass the distributed cache. This reduces overall throughput "
+    "and increases endpoint latency across the API, causing network invalidation under heavy load."
 )
 
 
@@ -74,8 +81,9 @@ def run_loop(
         if not dynamic_cap_set:
             if max_iterations is None:
                 term_count = len(state.remaining_terms)
-                state.max_iterations = max(4, term_count * 2 + 3)
-                print(f"[loop] Detected {term_count} term(s). Dynamic cap set to {state.max_iterations} iterations.")
+                chunk_count = (term_count + 4) // 5  # math.ceil(term_count / 5)
+                state.max_iterations = max(4, chunk_count * 2 + 3)
+                print(f"[loop] Detected {term_count} term(s) ({chunk_count} chunk(s) of <=5). Dynamic cap set to {state.max_iterations} iterations.")
             dynamic_cap_set = True
 
         # Step 2: REASON
@@ -158,8 +166,8 @@ if __name__ == "__main__":
                     rf.write(f"    {k}: {v}\n")
 
         # ── 3. Print brief summary to terminal ─────────────────────────────
-        print(f"✓ JSON trace saved  → {json_path}")
-        print(f"✓ Report saved      → {report_path}")
+        print(f"[OK] JSON trace saved  -> {json_path}")
+        print(f"[OK] Report saved      -> {report_path}")
         print("\n--- FINAL SIMPLIFIED OUTPUT ---")
         print(final_state.final_answer)
         print("------------------------------------------------------------------")

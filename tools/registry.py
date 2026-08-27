@@ -11,9 +11,13 @@ from pydantic import BaseModel, Field
 from tools.handlers import jargon_lookup, generate_analogy, readability_score
 
 
+from typing import Dict, Any, Type, Optional, List
+
+
 class JargonLookupParams(BaseModel):
-    """Parameters for jargon_lookup tool."""
-    term: str = Field(..., description="The technical term or acronym to define.")
+    """Parameters for jargon_lookup tool (supports single term or batch list)."""
+    term: Optional[str] = Field(default=None, description="A single technical term or acronym to define.")
+    terms: Optional[List[str]] = Field(default=None, description="A list of technical terms to define in batch.")
 
 
 class GenerateAnalogyParams(BaseModel):

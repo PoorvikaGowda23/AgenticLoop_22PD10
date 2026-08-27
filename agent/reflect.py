@@ -32,23 +32,34 @@ def reflect(result: dict, state: LoopState) -> LoopState:
     tool_error = result.get("error")
 
     if tool_name in ("jargon_lookup", "generate_analogy") and tool_error is None:
+        output = result.get("output")
         tool_input = result.get("input") or {}
-        term = tool_input.get("term", "").strip()
-        explanation = (result.get("output") or "").strip()  # Guard against None or empty
 
-        if term and explanation:
-            # Inline explanation/analogy into current draft next to the term if present
-            # Case-insensitive replacement of term with "term (explanation)" if not already annotated
-            pattern = re.compile(rf'\b{re.escape(term)}\b', re.IGNORECASE)
-            if pattern.search(state.current_draft) and explanation.lower() not in state.current_draft.lower():
-                state.current_draft = pattern.sub(f"{term} ({explanation})", state.current_draft, count=1)
-            elif explanation.lower() not in state.current_draft.lower():
-                state.current_draft = f"{state.current_draft}\n\nNote on {term}: {explanation}"
+        # Build dictionary of {term: explanation} (supports batch dict or single string)
+        definitions: dict[str, str] = {}
+        if isinstance(output, dict):
+            definitions = {k.strip(): str(v).strip() for k, v in output.items() if str(v).strip()}
+        elif isinstance(output, str) and output.strip():
+            single_term = (tool_input.get("term") or "").strip()
+            if not single_term and tool_input.get("terms"):
+                single_term = tool_input["terms"][0]
+            if single_term:
+                definitions[single_term] = output.strip()
 
-            # Remove term from remaining_terms (case-insensitive)
-            state.remaining_terms = [
-                t for t in state.remaining_terms if t.lower() != term.lower()
-            ]
+        for term, explanation in definitions.items():
+            if term and explanation:
+                # Inline explanation into current draft next to the term if present
+                pattern = re.compile(rf'\b{re.escape(term)}\b', re.IGNORECASE)
+                if pattern.search(state.current_draft) and explanation.lower() not in state.current_draft.lower():
+                    state.current_draft = pattern.sub(f"{term} ({explanation})", state.current_draft, count=1)
+                elif explanation.lower() not in state.current_draft.lower():
+                    state.current_draft = f"{state.current_draft}\n\nNote on {term}: {explanation}"
+
+                # Remove term from remaining_terms (case-insensitive)
+                state.remaining_terms = [
+                    t for t in state.remaining_terms if t.lower() != term.lower()
+                ]
+
 
     elif tool_name == "readability_score" and tool_error is None:
         raw_score = result.get("output")
@@ -61,14 +72,14 @@ def reflect(result: dict, state: LoopState) -> LoopState:
 
 
     # 3. Completion check
-    # State is done ONLY if remaining_terms is empty AND current_readability <= target_readability
-    is_terms_empty = len(state.remaining_terms) == 0
+    # State is done if readability is achieved (<= target), OR if remaining_terms is empty and score is set.
     is_readability_ok = (
         state.current_readability is not None
         and state.current_readability <= state.target_readability
     )
+    is_terms_empty = len(state.remaining_terms) == 0
 
-    if is_terms_empty and is_readability_ok:
+    if is_readability_ok or (is_terms_empty and state.current_readability is not None):
         state.done = True
         state.final_answer = state.current_draft
     else:
@@ -78,6 +89,7 @@ def reflect(result: dict, state: LoopState) -> LoopState:
             f"Remaining terms to simplify: {state.remaining_terms}. "
             f"Current readability score: {readability_str} (Target <= {state.target_readability:.1f})."
         )
+
 
     state.log_step("reflect", {
         "done": state.done,

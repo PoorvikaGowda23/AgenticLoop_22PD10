@@ -47,9 +47,12 @@ def perceive(state: LoopState) -> LoopState:
     # 1. Match against SEED_JARGON_DICT keys (case-insensitive)
     for seed_term in SEED_JARGON_DICT.keys():
         pattern = rf'\b{re.escape(seed_term)}\b'
+        # Check if term exists in text AND is not already followed by parenthetical annotation "term ("
         if re.search(pattern, draft_text, re.IGNORECASE):
+            annotated_pattern = rf'\b{re.escape(seed_term)}\b\s*\('
+            is_annotated = bool(re.search(annotated_pattern, draft_text, re.IGNORECASE))
             key = seed_term.lower()
-            if key not in already_annotated and key not in already_queued:
+            if not is_annotated and key not in already_queued:
                 new_terms.append(seed_term)
 
     # 2. Heuristic for technical phrases not in seed dict (e.g., 'request coalescing')
@@ -61,8 +64,11 @@ def perceive(state: LoopState) -> LoopState:
     )
     for phrase in tech_phrase_matches:
         phrase_clean = phrase.strip().lower()
-        if phrase_clean not in already_annotated and phrase_clean not in already_queued:
+        annotated_pattern = rf'\b{re.escape(phrase_clean)}\b\s*\('
+        is_annotated = bool(re.search(annotated_pattern, draft_text, re.IGNORECASE))
+        if not is_annotated and phrase_clean not in already_queued:
             new_terms.append(phrase_clean)
+
 
     # Merge newly discovered terms into remaining_terms
     if new_terms:

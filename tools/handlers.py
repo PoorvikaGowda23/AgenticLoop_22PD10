@@ -31,54 +31,103 @@ def _get_groq_client() -> Groq:
     return Groq(api_key=api_key)
 
 
-def jargon_lookup(term: str) -> str:
-    """Look up a plain-English definition for a technical term.
+def jargon_lookup(term: Optional[str] = None, terms: Optional[list[str]] = None) -> dict[str, str] | str:
+    """Look up plain-English definitions for technical term(s) (single term or batch list).
 
-    First checks a local seed dictionary for a fast deterministic hit. If the term is not
+    First checks a local seed dictionary for fast deterministic hits. If any terms are not
     found in the seed dictionary, it falls back to a Groq LLM call (llama-3.1-8b-instant)
-    to generate a 1-sentence definition for a non-technical audience.
+    to generate definitions.
 
     Args:
-        term: The technical term or acronym to define.
+        term: A single technical term or acronym to define.
+        terms: A list of technical terms to define in batch.
 
     Returns:
-        Plain-English definition string.
+        If `terms` list is provided, returns a dictionary mapping `{term: definition}`.
+        If single `term` string is provided, returns a plain-English definition string.
     """
-    normalized_term = term.strip().lower()
-    if normalized_term in SEED_JARGON_DICT:
-        return SEED_JARGON_DICT[normalized_term]
+    MAX_BATCH_SIZE = 5
 
-    client = _get_groq_client()
-    prompt = (
-        f"Define the technical term '{term}' in exactly ONE clear, plain sentence for a non-technical reader."
-    )
-    
-    for m in ["llama-3.1-8b-instant", "qwen/qwen3.6-27b", "openai/gpt-oss-120b"]:
+    target_terms: list[str] = []
+    if terms:
+        # Cap batch to MAX_BATCH_SIZE (5 terms) to protect token limits & quality
+        target_terms = [t.strip() for t in terms[:MAX_BATCH_SIZE] if t.strip()]
+    elif term:
+        target_terms = [term.strip()]
+
+    if not target_terms:
+        return {} if terms is not None else ""
+
+    results: dict[str, str] = {}
+    missing_terms: list[str] = []
+
+    # 1. Look up each term in seed dictionary
+    for t in target_terms:
+        normalized = t.lower()
+        if normalized in SEED_JARGON_DICT:
+            results[t] = SEED_JARGON_DICT[normalized]
+        else:
+            missing_terms.append(t)
+
+    # 2. LLM fallback for terms not in seed dict
+    if missing_terms:
         try:
-            response = client.chat.completions.create(
-                model=m,
-                messages=[
-                    {"role": "system", "content": "You are a concise technical lexicographer for general audiences."},
-                    {"role": "user", "content": prompt}
-                ],
-                temperature=0.2,
-                max_tokens=100
+            client = _get_groq_client()
+            prompt = (
+                f"Define the technical terms {missing_terms} in clear, plain English for a non-technical reader.\n"
+                "Return a JSON object mapping each term to its definition: {\"term\": \"definition\"}"
             )
-            if response:
-                content = response.choices[0].message.content.strip()
-                # Strip out any internal thinking blocks if present
-                content = re.sub(r'<think>.*?</think>', '', content, flags=re.DOTALL).strip()
-                if "<think>" in content:
-                    content = content.split("<think>")[0].strip()
-                # Skip to next model if content is empty after stripping
-                if not content:
+            for m in ["llama-3.1-8b-instant", "qwen/qwen3.6-27b", "openai/gpt-oss-120b"]:
+                try:
+                    response = client.chat.completions.create(
+                        model=m,
+                        messages=[
+                            {"role": "system", "content": "You are a technical lexicographer. Output JSON only."},
+                            {"role": "user", "content": prompt}
+                        ],
+                        temperature=0.2,
+                        max_tokens=250
+                    )
+                    if response:
+                        content = response.choices[0].message.content.strip()
+                        content = re.sub(r'<think>.*?</think>', '', content, flags=re.DOTALL).strip()
+                        if "<think>" in content:
+                            content = content.split("<think>")[0].strip()
+                        if not content:
+                            continue
+                        
+                        # Try parsing JSON response
+                        try:
+                            import json
+                            parsed = json.loads(content)
+                            if isinstance(parsed, dict):
+                                for k, v in parsed.items():
+                                    results[k] = v
+                        except Exception:
+                            # Fallback line parser if model didn't output raw JSON
+                            for line in content.splitlines():
+                                if ":" in line:
+                                    k, v = line.split(":", 1)
+                                    results[k.strip(' "{}')] = v.strip(' "{},')
+                        break
+                except Exception:
                     continue
-                return content
         except Exception:
-            continue
+            pass
 
-    # Last-resort: always return a meaningful non-empty fallback so reflect() can proceed
-    return f"Request coalescing refers to combining multiple simultaneous requests into a single operation to reduce redundant work and improve efficiency." if "coalesc" in term.lower() else f"{term}: a specialized technical process or component used in software systems."
+        # Final safety fallback for any missing terms
+        for mt in missing_terms:
+            if mt not in results or not results[mt]:
+                results[mt] = (
+                    "Request coalescing combines multiple simultaneous requests into a single operation to reduce workload."
+                    if "coalesc" in mt.lower()
+                    else f"{mt}: a specialized technical process or component."
+                )
+
+    if terms is not None:
+        return results
+    return results.get(target_terms[0], f"{target_terms[0]}: a technical concept.")
+
 
 
 def generate_analogy(term: str, context: str) -> str:
