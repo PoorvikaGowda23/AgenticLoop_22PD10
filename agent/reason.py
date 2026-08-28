@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from agent.state import LoopState
 from tools.registry import get_tool_schema, TOOL_SCHEMAS
+from config.harness_config import load_config
 
 
 class MalformedResponseError(Exception):
@@ -39,12 +40,13 @@ def _load_system_prompt() -> str:
     return "You are a ReAct reasoning agent simplifying technical jargon."
 
 
-def reason(state: LoopState, model: str = "qwen/qwen3.6-27b") -> Dict[str, Any]:
+def reason(state: LoopState, model: str = "") -> Dict[str, Any]:
     """Consults the Groq LLM to make a ReAct decision on what action to take next.
 
     Args:
         state: The current LoopState object.
-        model: Model name for reasoning (default: qwen/qwen3.6-27b).
+        model: Primary model name for reasoning. Defaults to the 'name' field in
+               config/default_config.json (no hardcoded model strings here).
 
     Returns:
         Validated decision dictionary (decision.model_dump()).
@@ -112,8 +114,14 @@ def reason(state: LoopState, model: str = "qwen/qwen3.6-27b") -> Dict[str, Any]:
         "Instructions: Reason in ReAct format. Output ONLY valid JSON matching the output schema."
     )
 
-    selected_model = os.getenv("GROQ_MODEL", model)
-    candidate_models = [selected_model, "qwen/qwen3.6-27b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"]
+    # Resolve the primary model: env var > explicit arg > config default
+    cfg = load_config()
+    default_model = cfg.model.name
+    selected_model = os.getenv("GROQ_MODEL") or model or default_model
+    # Build ordered fallback list from centralized config — single source of truth.
+    # The `selected_model` is placed first so it is tried before the remaining candidates.
+    cfg_candidates = cfg.model.candidate_models
+    candidate_models = [selected_model] + [m for m in cfg_candidates if m != selected_model]
     
     response = None
     last_err = None

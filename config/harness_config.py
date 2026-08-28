@@ -9,6 +9,12 @@ from typing import List, Optional
 
 @dataclass
 class ModelConfig:
+    """Model provider configuration.
+
+    Default values below are intentionally minimal — the real defaults
+    are defined in config/default_config.json and loaded by load_config().
+    To switch models or change the fallback order, edit that JSON file only.
+    """
     name: str = "qwen/qwen3.6-27b"
     temperature: float = 0.2
     candidate_models: List[str] = field(default_factory=lambda: [

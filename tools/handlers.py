@@ -10,6 +10,16 @@ import os
 import re
 from typing import Optional
 from groq import Groq
+from config.harness_config import load_config
+
+
+def _get_candidate_models() -> list[str]:
+    """Return the ordered model fallback list from centralized config (default_config.json).
+
+    This is the single authoritative source for which models are tried and in what order.
+    To change models, edit config/default_config.json — no code changes needed anywhere.
+    """
+    return load_config().model.candidate_models
 
 # Seed dictionary for fast, deterministic lookups of standard technical terms
 SEED_JARGON_DICT = {
@@ -77,7 +87,7 @@ def jargon_lookup(term: Optional[str] = None, terms: Optional[list[str]] = None)
                 f"Define the technical terms {missing_terms} in clear, plain English for a non-technical reader.\n"
                 "Return a JSON object mapping each term to its definition: {\"term\": \"definition\"}"
             )
-            for m in ["qwen/qwen3.6-27b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"]:
+            for m in _get_candidate_models():
                 try:
                     response = client.chat.completions.create(
                         model=m,
@@ -146,7 +156,7 @@ def generate_analogy(term: str, context: str) -> str:
         "Return ONLY the plain analogy."
     )
 
-    for m in ["qwen/qwen3.6-27b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"]:
+    for m in _get_candidate_models():
         try:
             response = client.chat.completions.create(
                 model=m,

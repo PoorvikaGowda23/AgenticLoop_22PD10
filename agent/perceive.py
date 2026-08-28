@@ -1,5 +1,3 @@
-"""Step 1: Perceive — Structures input task and identifies jargon terms."""
-
 import json
 import os
 import re
@@ -10,10 +8,16 @@ load_dotenv()
 from agent.state import LoopState
 from tools.handlers import SEED_JARGON_DICT
 from memory.memory_store import get_memory_store
+from config.harness_config import load_config
 
 
 def _extract_jargon_via_llm(text: str) -> list[str]:
     """Fallback LLM call to extract technical jargon terms from arbitrary domain text.
+
+    Deliberately avoids response_format=json_object because Groq raises BadRequestError
+    when the model produces an empty or minimal response under forced JSON mode.
+    Instead, requests a plain comma-separated list and parses it locally.
+    Uses a model fallback loop for resilience.
 
     Args:
         text: The technical text to analyze.
@@ -25,37 +29,89 @@ def _extract_jargon_via_llm(text: str) -> list[str]:
     if not api_key:
         return []
 
+    # Read the ordered fallback list from centralized config — single source of truth.
+    # No model names are hardcoded here; edit config/default_config.json to change them.
+    candidate_models = load_config().model.candidate_models
+    # Deduplicate while preserving order (GROQ_MODEL env var may duplicate first entry)
+    env_model = os.getenv("GROQ_MODEL", "")
+    if env_model and env_model not in candidate_models:
+        candidate_models = [env_model] + candidate_models
+
+    system_prompt = (
+        "You are a technical jargon extractor. "
+        "Read the user's text carefully and identify every specialized or domain-specific technical term "
+        "that a non-technical reader would not understand. "
+        "Include multi-word technical phrases (e.g. 'log-structured merge-tree', 'consistent hashing', 'sidecar proxy'). "
+        "Do NOT include ordinary English words. Do NOT explain the terms. "
+        "Output your answer as a JSON object with a single key 'terms' whose value is a JSON array of strings. "
+        "Example output format: {\"terms\": [\"Raft consensus\", \"eBPF\", \"token-bucket algorithm\"]}"
+    )
+
     try:
         client = Groq(api_key=api_key)
-        response = client.chat.completions.create(
-            model=os.getenv("GROQ_MODEL", "qwen/qwen3.6-27b"),
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "You are a technical jargon extractor. Identify all specialized, complex, "
-                        "or technical terms and phrases in the input text that a non-technical reader "
-                        "would struggle to understand. Return ONLY valid JSON in format: {\"terms\": [\"term1\", \"term2\", ...]}"
-                    )
-                },
-                {"role": "user", "content": f"Text to extract jargon from:\n\"{text}\""}
-            ],
-            temperature=0.1,
-            response_format={"type": "json_object"}
-        )
-        data = json.loads(response.choices[0].message.content)
-        terms = data.get("terms", [])
-        return [str(t).strip() for t in terms if str(t).strip()]
+        for model in candidate_models:
+            try:
+                response = client.chat.completions.create(
+                    model=model,
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": f"Extract all technical jargon from this text:\n\"{text}\""}
+                    ],
+                    temperature=0.1,
+                    max_tokens=512,
+                )
+                raw = response.choices[0].message.content.strip()
+                if not raw:
+                    continue
+
+                # Strip any <think>...</think> blocks (some models emit these)
+                raw = re.sub(r'<think>.*?</think>', '', raw, flags=re.DOTALL).strip()
+
+                # Try JSON parse first
+                try:
+                    data = json.loads(raw)
+                    terms = data.get("terms", [])
+                    result = [str(t).strip() for t in terms if str(t).strip()]
+                    if result:
+                        print(f"[perceive] LLM extracted {len(result)} jargon terms via {model}")
+                        return result
+                except (json.JSONDecodeError, AttributeError):
+                    pass
+
+                # Fallback: parse a plain comma-separated line or JSON array
+                # Try extracting a JSON array from anywhere in the text
+                array_match = re.search(r'\[([^\[\]]+)\]', raw)
+                if array_match:
+                    items = [i.strip().strip('"\'') for i in array_match.group(1).split(',')]
+                    result = [i for i in items if i and len(i) > 2]
+                    if result:
+                        print(f"[perceive] LLM extracted {len(result)} terms (array parse) via {model}")
+                        return result
+
+            except Exception as model_err:
+                print(f"[perceive] Model {model} failed: {type(model_err).__name__}: {model_err}")
+                continue
+
     except Exception as err:
-        print(f"[perceive] LLM jargon extraction warning: {err}")
-        return []
+        print(f"[perceive] LLM jargon extraction error: {err}")
+
+    return []
 
 
 def perceive(state: LoopState, session_id: str = "") -> LoopState:
     """Perceives the current draft, identifies technical jargon terms, and updates state.
 
-    Scans `state.current_draft` on EVERY iteration (not only iteration 0) so that
-    new complex terms introduced inside definitions are also caught and queued.
+    Runs the full 4-tier extraction pipeline on EVERY iteration so that secondary jargon
+    introduced inside definitions is caught and queued in subsequent passes:
+
+      Iteration 0: Scans the original task text in full.
+      Iteration N>0: Scans only the *new* parenthetical definition snippets added since
+                     the previous iteration (i.e. text inside newly injected brackets),
+                     keeping the secondary scan cheap and focused.
+
+    The `_processed_terms` set (stored in state.memory_context) acts as the deduplication
+    guard — a term is never re-queued once it has been processed, regardless of how many
+    times it appears in the evolving draft.
 
     Memory Integration (Milestone 2):
       - Calls memory.recall_all(session_id) at the start of every iteration.
@@ -64,11 +120,6 @@ def perceive(state: LoopState, session_id: str = "") -> LoopState:
       - Terms found in memory are still added to remaining_terms (reflect() needs
         them to inline definitions into the draft) but are flagged in
         state.memory_context["_known_terms"] so reason() knows a stored answer exists.
-
-    On iteration 0:
-      - Sets state.current_draft = state.task before scanning.
-      - If local seed dictionary & heuristics find no terms, uses LLM jargon extraction
-        to guarantee terms are detected for ANY technical domain (quantum, genomics, finance).
 
     Args:
         state: The current LoopState object.
@@ -93,6 +144,30 @@ def perceive(state: LoopState, session_id: str = "") -> LoopState:
     if state.iteration == 0:
         state.current_draft = state.task
         state.memory_context["_processed_terms"] = []
+        state.memory_context["_last_draft_snapshot"] = ""
+
+    # Determine which portion of the draft to scan for NEW jargon this iteration:
+    #   - Iteration 0: scan the full original text
+    #   - Iteration N>0: scan only the parenthetical definition snippets that were
+    #     injected since the last iteration (text inside newly added brackets).
+    #     This avoids re-scanning the entire growing draft on every pass.
+    last_snapshot = state.memory_context.get("_last_draft_snapshot", "")
+    if state.iteration == 0 or not last_snapshot:
+        scan_text = state.current_draft
+    else:
+        # Extract only the content inside parentheses added since last snapshot
+        new_parentheticals = re.findall(
+            r'\(([^()]{10,300})\)',  # match (definition text), skip trivial short brackets
+            state.current_draft
+        )
+        old_parentheticals = re.findall(r'\(([^()]{10,300})\)', last_snapshot)
+        old_set = set(old_parentheticals)
+        truly_new = [p for p in new_parentheticals if p not in old_set]
+        scan_text = " ".join(truly_new) if truly_new else ""
+        print(f"[perceive] iter={state.iteration} secondary scan: {len(truly_new)} new definition snippet(s)")
+
+    # Save a snapshot of the draft before this iteration mutates it further
+    state.memory_context["_last_draft_snapshot"] = state.current_draft
 
     processed_set = set(state.memory_context.setdefault("_processed_terms", []))
     draft_text = state.current_draft
@@ -123,9 +198,11 @@ def perceive(state: LoopState, session_id: str = "") -> LoopState:
         if not is_annotated and phrase_clean not in already_queued and phrase_clean not in [t.lower() for t in new_terms]:
             new_terms.append(phrase_clean)
 
-    # 3. Session Memory Scanning — scan draft_text for any terms already stored in SQLite memory.
-    # If memory already contains terms for this passage, we can skip the expensive LLM call entirely!
-    if session_id and state.iteration == 0:
+    # 3. Session Memory Scanning — scan the evolving draft for any terms already stored
+    # in SQLite memory on ALL iterations, not just iteration 0. This ensures that if a
+    # definition injected in iteration N contains a term already known in memory, it is
+    # caught and inlined in iteration N+1 without an LLM call.
+    if session_id:
         known_in_memory = state.memory_context.get("_known_terms", [])
         for mem_term in known_in_memory:
             mem_lower = mem_term.strip().lower()
@@ -135,9 +212,14 @@ def perceive(state: LoopState, session_id: str = "") -> LoopState:
                 if re.search(rf'\b{re.escape(mem_lower)}\b', draft_text, re.IGNORECASE):
                     new_terms.append(mem_term)
 
-    # 4. LLM Fallback Extraction (ONLY call LLM if seed + heuristics + memory yielded fewer than 3 terms)
-    if state.iteration == 0 and len(new_terms) < 3:
-        extracted = _extract_jargon_via_llm(draft_text)
+    # 4. LLM Secondary-Jargon Extraction — runs on ALL iterations.
+    #   - Iteration 0: scans the full original task text.
+    #   - Iteration N>0: scans only `scan_text`, which contains only the new parenthetical
+    #     definition snippets injected since the last iteration. If no new snippets exist
+    #     (scan_text is empty), the LLM call is skipped to avoid wasting tokens.
+    # The _processed_terms guard ensures no term is ever re-queued.
+    if scan_text.strip():
+        extracted = _extract_jargon_via_llm(scan_text)
         for ext_term in extracted:
             ext_clean = ext_term.strip()
             ext_lower = ext_clean.lower()
